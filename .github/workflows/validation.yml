@@ -1,0 +1,26 @@
+---
+name: EOS validation
+"on":
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: docker build --target development -t eos-validation .devcontainer
+      - name: Run pre-commit checks
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$GITHUB_WORKSPACE:/workspace" eos-validation pre-commit run --all-files
+      - name: Exercise Ansible against simulated switches without network access
+        run: |
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/workspace:ro" eos-validation make integration

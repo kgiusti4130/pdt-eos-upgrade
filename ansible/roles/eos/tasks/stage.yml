@@ -1,0 +1,26 @@
+---
+- name: Transfer only missing images
+  ansible.netcommon.net_put:
+    src: "{{ eos_image_directory }}/{{ eos_image.filename }}"
+    dest: "/mnt/flash/{{ eos_image.filename }}"
+    mode: binary
+    protocol: scp
+  vars:
+    ansible_command_timeout: "{{ eos_transfer_timeout }}"
+  when: eos_image.transfer
+
+- name: Verify the staged image
+  ansible.builtin.include_tasks: checksum.yml
+
+- name: Refresh space after staging
+  arista.eos.eos_command:
+    commands: ["dir flash:"]
+  register: eos_staged_dir
+
+- name: Require space for EOS boot processing
+  ansible.builtin.assert:
+    that: eos_staged_dir.stdout[0] | eos_boot_space(eos_image)
+
+- name: Record successful staging
+  ansible.builtin.set_fact:
+    eos_staged: true

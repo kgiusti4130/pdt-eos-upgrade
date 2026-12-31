@@ -1,0 +1,8 @@
+---
+profile: production
+exclude_paths:
+  - .ansible/
+  - .venv/
+  - artifacts/
+  - tests/
+  - ansible/eos_images/

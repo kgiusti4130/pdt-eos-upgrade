@@ -1,0 +1,13 @@
+---
+eos_version: ""
+eos_image_directory: "{{ playbook_dir }}/../eos_images"
+eos_release_directory: "{{ playbook_dir }}/../releases"
+eos_artifact_directory: "{{ playbook_dir }}/../../artifacts"
+eos_flash_reserve_mb: 240
+eos_transfer_timeout: 1200
+eos_reboot_timeout: 1200
+eos_recovery_timeout: 1800
+eos_poll_interval: 15
+eos_delete_image: ""
+eos_check_ipv6: false
+eos_check_environment: true

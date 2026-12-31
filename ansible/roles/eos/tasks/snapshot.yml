@@ -1,0 +1,36 @@
+---
+- name: "Inspect switch state for {{ eos_subject }}"
+  vars:
+    eos_target: "{{ hostvars[eos_subject] }}"
+    eos_dir: "{{ eos_run.path }}/{{ eos_subject }}/{{ eos_phase }}"
+    eos_prior: "{{ eos_target.eos_before | default({}) }}"
+    eos_evaluation: >-
+      {{ eos_read.stdout | eos_analyze(eos_target.eos_queries, eos_prior, eos_expected_version,
+         eos_rebooted, eos_target.eos_image | default({}) if eos_phase.startswith('ready-') else {}) }}
+  block:
+    - name: Create private snapshot directory
+      ansible.builtin.file:
+        path: "{{ eos_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+
+    - name: Capture live state and retain the last response on timeout
+      block:
+        - name: Wait for operational state to converge
+          arista.eos.eos_command:
+            commands: "{{ eos_target.eos_queries.values() | list }}"
+          delegate_to: "{{ eos_subject }}"
+          register: eos_read
+          no_log: true
+          until: eos_read is succeeded and (not eos_wait or eos_evaluation.ok)
+          retries: "{{ (eos_recovery_timeout | int // eos_poll_interval | int) if eos_wait else 0 }}"
+          delay: "{{ eos_poll_interval }}"
+      always:
+        - name: Save available evidence and explain any failing checks
+          ansible.builtin.include_tasks: save.yml
+          when: eos_read.stdout is defined and eos_read.stdout | length == eos_target.eos_queries | length
+
+    - name: Require complete results
+      ansible.builtin.assert:
+        that: eos_read.stdout | length == eos_target.eos_queries | length

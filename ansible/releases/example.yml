@@ -1,0 +1,12 @@
+---
+# Example only. Copy to <version>.yml after reviewing release notes and platform support.
+version: "4.XX.YM"
+filename: EOS-4.XX.YM.swi
+size_bytes: 0
+sha512: REPLACE_WITH_TRUSTED_ORIGINAL_SHA512
+md5: REPLACE_WITH_TRUSTED_ORIGINAL_MD5
+models:
+  REPLACE_WITH_EXACT_SHOW_VERSION_MODEL:
+    from_versions: []
+    mlag_compatible_from: []
+    # optimized_md5: REPLACE_WITH_VALIDATED_MODEL_SPECIFIC_MD5

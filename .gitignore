@@ -57,7 +57,6 @@ Thumbs.db
 **/persist/
 **/clab-cicd/
 **/CFGs/
-**/TEST*/
 **/backup/
 **/flash/.checkpoints/
 
@@ -65,3 +64,12 @@ Thumbs.db
 **/snapshots/*
 **/upgrades/
 **/.trunk/
+
+# Local controller, inventory secrets and sensitive maintenance records
+.venv/
+.ansible/
+artifacts/
+*.vault.yml
+.vault-password*
+ansible/eos_images/
+ansible/inventory.local.yml

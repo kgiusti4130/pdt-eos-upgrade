@@ -1,0 +1,36 @@
+---
+- name: Map commands to raw responses
+  ansible.builtin.set_fact:
+    eos_raw: "{{ dict(eos_target.eos_queries.keys() | zip(eos_read.stdout)) }}"
+  no_log: true
+
+- name: Save restorable configurations and operational data separately
+  ansible.builtin.copy:
+    dest: "{{ eos_dir }}/{{ item }}"
+    content: |
+      {{ (eos_raw | dict2items | rejectattr('key', 'in', ['running', 'startup', 'boot']) | items2dict | to_nice_json)
+         if item == 'state.json' else eos_raw[item.split('.')[0]] }}
+    mode: "0600"
+  delegate_to: localhost
+  diff: false
+  no_log: true
+  loop: [running.cfg, startup.cfg, boot.cfg, state.json]
+
+- name: Normalize and compare with the original baseline
+  ansible.builtin.set_fact:
+    eos_observed: "{{ eos_evaluation }}"
+
+- name: Save comparison including differences and status
+  ansible.builtin.copy:
+    dest: "{{ eos_dir }}/report.json"
+    content: "{{ eos_observed | to_nice_json }}\n"
+    mode: "0600"
+  delegate_to: localhost
+  diff: false
+  no_log: true
+
+- name: Report health and stop on failure
+  ansible.builtin.assert:
+    that: eos_observed.ok
+    fail_msg: "{{ eos_subject }} failed {{ eos_observed.problems[:12] }}. See {{ eos_dir }}/report.json"
+    success_msg: "{{ eos_subject }} passed {{ eos_phase }} {{ eos_observed.counts }}. See {{ eos_dir }}/report.json"

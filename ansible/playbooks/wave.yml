@@ -1,0 +1,22 @@
+---
+- name: Execute one maintenance wave
+  hosts: HOME_LAB_EOS
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Require the preflight play and an explicit wave
+      ansible.builtin.assert:
+        that:
+          - eos_wave is defined
+          - eos_change is defined
+          - eos_operation is defined
+
+    - name: Execute a single verified change
+      ansible.builtin.include_role:
+        name: eos
+        tasks_from: install
+      when:
+        - eos_operation in ['upgrade', 'downgrade']
+        - eos_change
+        - upgrade_order | default(1) == eos_wave
