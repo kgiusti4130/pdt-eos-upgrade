@@ -9,7 +9,7 @@ Use one Ansible workflow to inspect, back up, stage, upgrade and downgrade stand
 From the repository root, open the VS Code development container or use Docker Compose.
 
 ```sh
-docker compose -f .devcontainer/docker-compose.yml build
+make build
 docker compose -f .devcontainer/docker-compose.yml run --rm eos-upgrade bash
 make help
 make test
@@ -71,6 +71,18 @@ make plan LIMIT=leaf_pair_01
 
 With `VAULT` set, Make prompts for its password each time. Unset it when using other authentication. Rotate any credentials previously committed to this repository if they were ever in use.
 
+## Make shortcuts
+
+Run `make` or `make help` from the repository root or `ansible/` to see the grouped command menu. Use `make build` on the Docker host. Run the playbook shortcuts inside the development container with the inventory and credentials configured above.
+
+```sh
+make facts LIMIT=leaf01
+make snapshot LIMIT=leaf_pair_01
+make check LIMIT=leaf_pair_01
+```
+
+The [facts playbook](ansible/playbooks/eos_facts.yml) reads basic device information without creating backups or requiring both MLAG peers. For verbose Ansible troubleshooting, use `ANSIBLE_VERBOSITY=3 make facts LIMIT=leaf01`. The other shortcuts use the maintenance workflow and require both members of each MLAG pair.
+
 ## Prepare an approved release
 
 1. Obtain the original SWI from Arista and verify its authenticity against a trusted source. Keep the currently running release for recovery. The configuration backups do not contain firmware.
@@ -100,8 +112,10 @@ Staging is optional. An upgrade or downgrade also stages missing images. Review 
 | Target | Behavior |
 | --- | --- |
 | `make help` | List commands. Default when no target is given. |
-| `make plan`, `make precheck` | Read-only snapshots and health checks. Include `VERSION` for release, space and image validation. |
-| `make backup`, `make verify`, `make verify_mlag` | Capture a new read-only baseline and verify current health. No previous run is required. |
+| `make facts` | Display hostname, hardware model, serial number and EOS version. |
+| `make plan`, `make precheck`, `make check` | Read-only snapshots and health checks. Include `VERSION` for release, space and image validation. |
+| `make backup`, `make snapshot` | Capture operational state and verify running, startup and boot configuration backups. |
+| `make verify`, `make verify_mlag` | Capture a new read-only baseline and verify current health. No previous run is required. |
 | `make stage` | Require `LIMIT` and `VERSION`. Transfer and verify only. |
 | `make upgrade`, `make downgrade` | Require `LIMIT` and `VERSION`. Verify direction, prepare all switches, reload one at a time and compare against the same run's baseline. |
 | `make clean-flash` | Require `LIMIT`. Preview protected cleanup. See below. |

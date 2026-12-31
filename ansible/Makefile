@@ -1,4 +1,5 @@
-# Compatibility for operators working from ansible/.
-.PHONY: help plan precheck backup verify stage upgrade downgrade clean-flash verify_mlag test integration syntax lint
-help plan precheck backup verify stage upgrade downgrade clean-flash verify_mlag test integration syntax lint:
-	@$(MAKE) -C .. $@
+# Keep a single set of targets and resolve paths from the repository root.
+targets := $(or $(MAKECMDGOALS),help)
+.PHONY: $(targets)
+$(targets):
+	@$(MAKE) --no-print-directory -C .. "$@"

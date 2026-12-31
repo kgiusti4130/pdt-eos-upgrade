@@ -1,0 +1,17 @@
+---
+- name: Show EOS switch information
+  hosts: HOME_LAB_EOS
+  gather_facts: false
+  tasks:
+    - name: Collect basic device facts
+      arista.eos.eos_facts:
+        gather_subset: [min]
+      register: eos_info
+
+    - name: Display device identity and software version
+      ansible.builtin.debug:
+        msg:
+          hostname: "{{ eos_info.ansible_facts.ansible_net_hostname }}"
+          model: "{{ eos_info.ansible_facts.ansible_net_model }}"
+          serial: "{{ eos_info.ansible_facts.ansible_net_serialnum }}"
+          version: "{{ eos_info.ansible_facts.ansible_net_version }}"
