@@ -1,0 +1,45 @@
+---
+- name: Inspect the entire selection and prepare all images before any reload
+  hosts: HOME_LAB_EOS
+  gather_facts: false
+  strategy: linear
+  any_errors_fatal: true
+  roles:
+    - eos
+
+- name: Change standalone devices and the first member of each pair
+  ansible.builtin.import_playbook: wave.yml
+  vars:
+    eos_wave: 1
+
+- name: Change remaining peers only after the first wave has recovered
+  ansible.builtin.import_playbook: wave.yml
+  vars:
+    eos_wave: 2
+
+- name: Verify the complete selection against the original snapshots
+  hosts: HOME_LAB_EOS
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Compare final state including previously compliant peers
+      ansible.builtin.include_role:
+        name: eos
+        tasks_from: snapshot
+      vars:
+        eos_subject: "{{ inventory_hostname }}"
+        eos_phase: after
+        eos_expected_version: "{{ eos_version }}"
+        eos_wait: true
+        eos_rebooted: "{{ eos_change }}"
+      when: eos_operation in ['upgrade', 'downgrade']
+
+    - name: Render the run summary and private configuration diffs
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../../tools/report.py"
+          - "{{ eos_run.path }}"
+      delegate_to: localhost
+      run_once: true
+      changed_when: false

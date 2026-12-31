@@ -1,0 +1,120 @@
+---
+- name: Reject unsafe input before contacting switches
+  ansible.builtin.assert:
+    that:
+      - eos_operation in ['plan', 'precheck', 'backup', 'verify', 'stage', 'upgrade', 'downgrade', 'clean-flash']
+      - eos_operation not in ['stage', 'upgrade', 'downgrade', 'clean-flash'] or (ansible_limit | default('') | length > 0)
+      - eos_operation not in ['stage', 'upgrade', 'downgrade'] or eos_version | length > 0
+      - not eos_version or eos_version is match('^[0-9]+([.][0-9]+){2,3}[MF]$')
+      - not ansible_check_mode
+      - inventory_hostname is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')
+      - eos_poll_interval | int > 0
+      - eos_recovery_timeout | int >= eos_poll_interval | int
+      - eos_flash_reserve_mb | int >= 0
+      - mlag_peer is not defined or (mlag_peer in ansible_play_hosts_all and mlag_peer != inventory_hostname)
+      - mlag_peer is not defined or (hostvars[mlag_peer].mlag_peer | default('') == inventory_hostname)
+      - mlag_peer is not defined or ([upgrade_order, hostvars[mlag_peer].upgrade_order] | sort == [1, 2])
+      - mlag_peer is defined or upgrade_order is not defined
+    fail_msg: Check operation, release, explicit limit and reciprocal peer inventory. Use plan instead of --check.
+
+- name: Allocate one private directory for this run
+  run_once: true
+  block:
+    - name: Create artifact root
+      ansible.builtin.file:
+        path: "{{ eos_artifact_directory }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+
+    - name: Create unique run directory
+      ansible.builtin.tempfile:
+        path: "{{ eos_artifact_directory }}"
+        state: directory
+        prefix: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-"
+      delegate_to: localhost
+      register: eos_run
+
+    - name: Record intended scope for complete and interrupted runs
+      ansible.builtin.copy:
+        dest: "{{ eos_run.path }}/run.json"
+        content: "{{ {'operation': eos_operation, 'hosts': ansible_play_hosts_all, 'target': eos_version} | to_nice_json }}"
+        mode: "0600"
+      delegate_to: localhost
+
+    - name: Display artifact location
+      ansible.builtin.debug:
+        msg: "Run directory {{ eos_run.path }}"
+
+- name: Discover protocols from the active configuration
+  arista.eos.eos_command:
+    commands: [show running-config]
+  register: eos_discovery
+  no_log: true
+
+- name: Build the per-device command list once for all phases
+  ansible.builtin.set_fact:
+    eos_queries: "{{ eos_discovery.stdout[0] | eos_commands(mlag_peer is defined, eos_check_ipv6, eos_check_environment) }}"
+    eos_change: false
+
+- name: Back up and validate the baseline
+  ansible.builtin.include_tasks: snapshot.yml
+  vars:
+    eos_subject: "{{ inventory_hostname }}"
+    eos_phase: before
+    eos_wait: false
+    eos_rebooted: false
+    eos_expected_version: ""
+
+- name: Keep the original baseline throughout both waves
+  ansible.builtin.set_fact:
+    eos_before: "{{ eos_observed }}"
+    eos_change: "{{ eos_version | length > 0 and eos_version != eos_observed.device.version }}"
+  no_log: true
+
+- name: Validate live peer identities and inventory
+  ansible.builtin.assert:
+    that:
+      - eos_before.device.serial != hostvars[mlag_peer].eos_before.device.serial
+      - eos_before.mlag.domainId == hostvars[mlag_peer].eos_before.mlag.domainId
+      - eos_before.mlag.systemId == hostvars[mlag_peer].eos_before.mlag.systemId
+      - eos_before.mlag.peerAddress != hostvars[mlag_peer].eos_before.mlag.peerAddress
+    fail_msg: "Live MLAG identity does not match {{ mlag_peer }}."
+  when: mlag_peer is defined
+
+- name: Check release and flash without modifying any switch
+  ansible.builtin.include_tasks: preflight.yml
+  when: eos_change and eos_operation in ['plan', 'precheck', 'stage', 'upgrade', 'downgrade']
+
+- name: Display maintenance plan
+  ansible.builtin.debug:
+    msg:
+      device: "{{ inventory_hostname }}"
+      current: "{{ eos_before.device.version }}"
+      target: "{{ eos_version | default('inspection only', true) }}"
+      peer: "{{ mlag_peer | default('standalone') }}"
+      wave: "{{ upgrade_order | default(1) }}"
+      transfer: "{{ eos_image.transfer | default(false) }}"
+      reload: "{{ eos_change and eos_operation in ['upgrade', 'downgrade'] }}"
+      metrics: "{{ eos_before.counts }}"
+
+- name: Preview or explicitly remove an old image
+  ansible.builtin.include_tasks: cleanup.yml
+  when: eos_operation == 'clean-flash'
+
+- name: Request a single explicit approval for the displayed selection
+  when: eos_operation in ['stage', 'upgrade', 'downgrade']
+  run_once: true
+  block:
+    - name: Require explicit consent to proceed
+      ansible.builtin.pause:
+        prompt: "Type {{ eos_operation }} to approve {{ eos_version }} on {{ ansible_play_hosts_all | join(', ') }} (anything else cancels)"
+      register: eos_consent
+
+    - name: Stop unless the operation was confirmed
+      ansible.builtin.assert:
+        that: eos_consent.user_input | default('') == eos_operation
+
+- name: Stage and verify every image before starting the rolling plays
+  ansible.builtin.include_tasks: stage.yml
+  when: eos_change and eos_operation in ['stage', 'upgrade', 'downgrade']

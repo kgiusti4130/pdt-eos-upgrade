@@ -1,0 +1,13 @@
+---
+- name: Read the complete on-switch digest
+  arista.eos.eos_command:
+    commands:
+      - "verify /md5 flash:{{ eos_image.filename }}"
+  register: eos_digest
+  vars:
+    ansible_command_timeout: "{{ eos_transfer_timeout }}"
+
+- name: Require an exact transfer or approved model-specific digest
+  ansible.builtin.assert:
+    that: eos_digest.stdout[0] | eos_digest_ok(eos_image.digests)
+    fail_msg: "Checksum mismatch on {{ inventory_hostname }}. Preserve the current boot image and investigate."

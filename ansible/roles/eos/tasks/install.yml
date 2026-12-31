@@ -1,0 +1,65 @@
+---
+- name: Require a verified stage and completed first peer
+  ansible.builtin.assert:
+    that:
+      - eos_staged | default(false)
+      - eos_wave == 1 or not hostvars[mlag_peer].eos_change or hostvars[mlag_peer].eos_recovered | default(false)
+
+- name: Reverify the image on flash
+  ansible.builtin.include_tasks: checksum.yml
+
+- name: Recheck the switch and its live peer immediately before reload
+  ansible.builtin.include_tasks: snapshot.yml
+  loop: "{{ [inventory_hostname] + ([mlag_peer] if mlag_peer is defined else []) }}"
+  loop_control:
+    loop_var: eos_subject
+  vars:
+    eos_phase: "ready-{{ inventory_hostname }}"
+    eos_wait: false
+    eos_rebooted: "{{ eos_wave == 2 and eos_subject != inventory_hostname and hostvars[eos_subject].eos_change }}"
+    eos_expected_version: "{{ eos_version if eos_rebooted else hostvars[eos_subject].eos_before.device.version }}"
+
+- name: Install verified image and reload only the current device
+  arista.eos.eos_command:
+    commands:
+      - command: "install source flash:{{ eos_image.filename }} reload now"
+        sendonly: true
+  changed_when: true
+  vars:
+    ansible_command_timeout: "{{ eos_transfer_timeout }}"
+
+- name: Confirm SSH goes down and returns
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}"
+    port: "{{ hostvars[inventory_hostname].ansible_port | default(22) }}"
+    state: "{{ item }}"
+    timeout: "{{ eos_reboot_timeout }}"
+    sleep: 5
+  loop: [stopped, started]
+  delegate_to: localhost
+
+- name: Discard the old CLI connection
+  ansible.builtin.meta: reset_connection
+
+- name: Wait for the EOS CLI to respond
+  arista.eos.eos_command:
+    commands: [show version]
+  register: eos_cli
+  until: eos_cli is succeeded
+  retries: "{{ (eos_reboot_timeout | int // eos_poll_interval | int) | int }}"
+  delay: "{{ eos_poll_interval }}"
+
+- name: Require full recovery of the switch and its peer before continuing
+  ansible.builtin.include_tasks: snapshot.yml
+  loop: "{{ [inventory_hostname] + ([mlag_peer] if mlag_peer is defined else []) }}"
+  loop_control:
+    loop_var: eos_subject
+  vars:
+    eos_phase: "recovered-{{ inventory_hostname }}"
+    eos_wait: true
+    eos_rebooted: "{{ (eos_subject == inventory_hostname or eos_wave == 2) and hostvars[eos_subject].eos_change }}"
+    eos_expected_version: "{{ eos_version if eos_rebooted else hostvars[eos_subject].eos_before.device.version }}"
+
+- name: Record a successful recovery only after both checks pass
+  ansible.builtin.set_fact:
+    eos_recovered: true

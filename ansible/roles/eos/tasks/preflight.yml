@@ -1,0 +1,32 @@
+---
+- name: Load the approved release manifest
+  ansible.builtin.include_vars:
+    file: "{{ eos_release_directory }}/{{ eos_version }}.yml"
+    name: eos_release
+
+- name: Check source release, model, direction, rollback image and free bytes
+  ansible.builtin.set_fact:
+    eos_image: >-
+      {{ eos_before | eos_image_plan(eos_release, eos_version, eos_operation, eos_flash_reserve_mb) }}
+
+- name: Check controller file before staging
+  when: eos_image.transfer
+  block:
+    - name: Read original image size and digest
+      ansible.builtin.stat:
+        path: "{{ eos_image_directory }}/{{ eos_image.filename }}"
+        checksum_algorithm: sha512
+      delegate_to: localhost
+      register: eos_local_image
+
+    - name: Require the original trusted release
+      ansible.builtin.assert:
+        that:
+          - eos_local_image.stat.isreg | default(false)
+          - eos_local_image.stat.size == eos_release.size_bytes
+          - eos_local_image.stat.checksum == eos_release.sha512
+        fail_msg: Missing, incomplete or incorrect local SWI. Check the approved release manifest.
+
+- name: Verify a previously staged file even during a plan
+  ansible.builtin.include_tasks: checksum.yml
+  when: not eos_image.transfer

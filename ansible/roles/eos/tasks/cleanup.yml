@@ -1,0 +1,68 @@
+---
+- name: List only unprotected old EOS releases
+  ansible.builtin.set_fact:
+    eos_candidates: "{{ eos_before | eos_cleanup_candidates(eos_rollback_image | default(''), eos_version) }}"
+
+- name: Display cleanup preview
+  ansible.builtin.debug:
+    msg:
+      removable_bytes_by_name: "{{ eos_candidates }}"
+      requested: "{{ eos_delete_image | default('preview only', true) }}"
+
+- name: Remove one explicitly requested image on one host
+  when: eos_delete_image | length > 0
+  run_once: true
+  vars:
+    eos_cleanup_target: "{{ eos_delete_host | default(ansible_play_hosts_all | first if ansible_play_hosts_all | length == 1 else '') }}"
+    eos_cleanup_device: "{{ hostvars[eos_cleanup_target] }}"
+  block:
+    - name: Require a single named switch and an eligible image
+      ansible.builtin.assert:
+        that:
+          - eos_cleanup_target in ansible_play_hosts_all
+          - eos_delete_image in eos_cleanup_device.eos_candidates
+        fail_msg: Select one eligible image and supply DELETE_HOST when multiple switches are selected.
+
+    - name: Confirm exact filename
+      ansible.builtin.pause:
+        prompt: "Type {{ eos_delete_image }} to delete it from {{ eos_cleanup_target }}"
+      register: eos_delete_consent
+
+    - name: Require exact approval
+      ansible.builtin.assert:
+        that: eos_delete_consent.user_input | default('') == eos_delete_image
+
+    - name: Refresh flash and boot state after approval
+      arista.eos.eos_command:
+        commands:
+          - "dir flash:"
+          - "more flash:boot-config"
+          - command: show version
+            output: json
+      delegate_to: "{{ eos_cleanup_target }}"
+      register: eos_cleanup_check
+      no_log: true
+
+    - name: Require unchanged boot and recovery protections
+      ansible.builtin.assert:
+        that:
+          - >-
+            eos_cleanup_check.stdout | eos_delete_safe(eos_cleanup_device.eos_before, eos_cleanup_device.eos_rollback_image,
+            eos_version, eos_delete_image)
+        fail_msg: Boot image, flash contents or switch identity changed. Run a new preview.
+
+    - name: Delete selected image
+      arista.eos.eos_command:
+        commands:
+          - command: "delete flash:{{ eos_delete_image }}"
+            prompt: 'confirm'
+            answer: "y"
+      delegate_to: "{{ eos_cleanup_target }}"
+      changed_when: true
+
+    - name: Confirm deletion
+      arista.eos.eos_command:
+        commands: ["dir flash:"]
+      delegate_to: "{{ eos_cleanup_target }}"
+      register: eos_cleanup_after
+      failed_when: eos_delete_image in (eos_cleanup_after.stdout[0] | eos_flash).files

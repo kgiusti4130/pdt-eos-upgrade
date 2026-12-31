@@ -1,24 +1,45 @@
-# .pre-commit-config.yaml
-# See https://pre-commit.com for more information
-# See https://pre-commit.com/hooks.html for more hooks
+---
+minimum_pre_commit_version: "4.0.0"
+exclude: '^(artifacts/|ansible/eos_images/)|[.]vault[.]yml$'
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.4.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
-        exclude_types: [svg, json]
-
       - id: end-of-file-fixer
-        exclude_types: [svg, json]
-
       - id: check-yaml
-        exclude: group_vars/all.yml|csv-playbook-example/inventory.yml|avd/global_vars/HOME_LAB_CVAAS.yml|DEMO_CVAAS.yml|ansible/playbooks/all-devices-show.yml
+      - id: check-json
+        exclude: '^\.vscode/launch\.json$'
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: eos-lint
+        name: YAML, Ansible syntax and ansible-lint
+        entry: make lint
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: eos-tests
+        name: Offline EOS validation tests
+        entry: make test
+        language: system
+        pass_filenames: false
+        always_run: true
 
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.33.0
+    rev: v0.50.1
     hooks:
       - id: markdownlint
-        name: Check for Linting errors on MarkDown files
-        files: readme.md
-        args:
-          - --fix
+        files: '(?i)\.md$'
