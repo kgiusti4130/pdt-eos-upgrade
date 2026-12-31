@@ -72,6 +72,18 @@
     eos_change: "{{ eos_version | length > 0 and eos_version != eos_observed.device.version }}"
   no_log: true
 
+- name: Verify every switch backup on the controller before staging or reloading
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../tools/report.py"
+      - "{{ eos_run.path }}"
+      - --verify-backups
+  when: eos_operation in ['backup', 'stage', 'upgrade', 'downgrade']
+  run_once: true
+  delegate_to: localhost
+  changed_when: false
+
 - name: Validate live peer identities and inventory
   ansible.builtin.assert:
     that:

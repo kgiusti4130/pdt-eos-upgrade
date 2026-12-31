@@ -13,10 +13,15 @@
           - eos_operation is defined
 
     - name: Execute a single verified change
-      ansible.builtin.include_role:
-        name: eos
-        tasks_from: install
-      when:
-        - eos_operation in ['upgrade', 'downgrade']
-        - eos_change
-        - upgrade_order | default(1) == eos_wave
+      block:
+        - name: Install and verify this wave's member
+          ansible.builtin.include_role:
+            name: eos
+            tasks_from: install
+          when:
+            - eos_operation in ['upgrade', 'downgrade']
+            - eos_change
+            - upgrade_order | default(1) == eos_wave
+      rescue:
+        - name: Report the failed wave and stop subsequent changes
+          ansible.builtin.include_tasks: tasks/failed.yml

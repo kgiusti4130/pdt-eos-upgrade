@@ -27,6 +27,16 @@ def exercise(scope, fault="", operation="upgrade"):
             text = task.read_text().replace("{{ playbook_dir }}/../../tools/report.py", str(ROOT / "tools/report.py"))
             for module in ("arista.eos.eos_command", "ansible.builtin.pause", "ansible.builtin.wait_for", "ansible.netcommon.net_put"):
                 text = text.replace(module + ":", "eos_fixture:")
+            if fault == "corrupt_backup" and task.name == "save.yml":
+                # Simulate a damaged controller file after copy reported success.
+                text += """
+- name: Damage a single original backup in the test directory
+  ansible.builtin.copy:
+    content: "truncated"
+    dest: "{{ eos_dir }}/startup.cfg"
+    mode: "0600"
+  when: eos_phase == 'before' and inventory_hostname == 'leaf3'
+"""
             task.write_text(text)
         (base / "inventory.yml").write_text("""
 HOME_LAB_EOS:
@@ -60,18 +70,35 @@ HOME_LAB_EOS:
         run = subprocess.run(cmd, env=env, cwd=base, text=True, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=180)
         try:
+            if operation == "upgrade" and scope != "leaf1":
+                report = next(base.glob("reports/*/upgrade-????????T??????Z.md"))
+                markdown = report.read_text()
+                assert str(report) in run.stdout
+                assert report.stat().st_mode & 0o777 == 0o600
+                assert "router bgp 65000" not in markdown
+                assert "EOS upgrade · " + ("FAILED" if fault else "PASSED") in markdown
             if scope == "leaf1":
                 assert run.returncode and not (base / "reports").exists()
                 assert "reciprocal peer" in run.stdout
             elif fault == "bad_digest":
                 assert run.returncode and "Checksum mismatch" in run.stdout
                 assert (base / "transferred").exists() and not (base / "solo").exists()
+            elif fault == "corrupt_backup":
+                assert run.returncode and "Backup verification failed" in run.stdout
+                assert "startup.cfg empty or unverified" in markdown
+                assert not any((base / name).exists() for name in ("leaf1", "leaf3", "transferred"))
+                assert "Require explicit consent" not in run.stdout
             elif fault:
                 assert run.returncode and (base / "leaf1").exists() and not (base / "leaf3").exists()
+                assert "blue/192.0.2.0/24" in markdown and "Final verification incomplete" in markdown
                 result = next(base.glob("reports/*/leaf1/recovered-leaf1/report.json"))
                 assert json.loads(result.read_text())["changes"]["routes"]["lost"] == ["blue/192.0.2.0/24"]
             else:
                 assert run.returncode == 0
+                if operation == "upgrade":
+                    assert "4.33.1F | 4.34.1F | Verified | PASSED" in markdown
+                    assert "BGP sessions | PASS · 1 | PASS · 1" in markdown
+                    assert "OSPFv2 adjacencies | PASS · 1 | PASS · 1" in markdown
                 if operation == "stage":
                     assert (base / "transferred").exists()
                 if operation == "clean-flash":
@@ -103,5 +130,6 @@ if __name__ == "__main__":
     exercise("solo", operation="stage", fault="bad_digest")
     exercise("leaf3,leaf1", operation="clean-flash")
     exercise("solo")
+    exercise("leaf3,leaf1", fault="corrupt_backup")
     exercise("leaf3,leaf1", fault="leaf1")
     exercise("leaf3,leaf1")

@@ -1,0 +1,21 @@
+---
+- name: Preserve a partial report when a change stops
+  when:
+    - eos_run.path is defined
+    - eos_operation in ['upgrade', 'downgrade']
+  block:
+    - name: Record only the failed task name without sensitive command output
+      ansible.builtin.copy:
+        dest: "{{ eos_run.path }}/failure.json"
+        content: "{{ {'task': ansible_failed_task.name} | to_nice_json }}"
+        mode: "0600"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Publish the available results
+      ansible.builtin.include_tasks: report.yml
+
+# A successful rescue must never let the next switch proceed.
+- name: Abort maintenance after reporting the error
+  ansible.builtin.fail:
+    msg: "Maintenance stopped at {{ ansible_failed_task.name }}. Review the failure above."

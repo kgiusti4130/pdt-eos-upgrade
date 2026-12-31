@@ -105,7 +105,7 @@ Staging is optional. An upgrade or downgrade also stages missing images. Review 
 | `make stage` | Require `LIMIT` and `VERSION`. Transfer and verify only. |
 | `make upgrade`, `make downgrade` | Require `LIMIT` and `VERSION`. Verify direction, prepare all switches, reload one at a time and compare against the same run's baseline. |
 | `make clean-flash` | Require `LIMIT`. Preview protected cleanup. See below. |
-| `make report RUN=artifacts/<run>` | Regenerate a summary from a trusted run directory, including after an interrupted run. |
+| `make report RUN=artifacts/<run>` | Regenerate the run reports and configuration diffs from saved evidence, without contacting switches. |
 
 For a standalone switch use `make upgrade LIMIT=edge01`. For a rollback to an approved older release use `make downgrade LIMIT=leaf_pair_01 VERSION=<approved-release>` with the placeholder replaced. Use `LIMIT=group` or `LIMIT=host1,host2`. Omitting a limit on read-only commands selects the whole EOS inventory.
 
@@ -121,11 +121,21 @@ The old parity-based targets and duplicate upgrade/downgrade playbooks have been
 
 ## Verification and backups
 
+Before staging or reloading, the controller saves the **running, startup and boot configurations** of every selected switch in its own `before/` directory. No separate `make backup` is required. The controller reads back all three files and checks that each is a nonempty regular file with mode 0600 and a SHA-256 digest matching the captured response. If any copy fails verification, the whole selection stops before staging. The same verification runs for standalone backup and staging commands.
+
+An upgrade or downgrade automatically writes a Markdown summary alongside the JSON and HTML reports and prints its path. For example, a run starting at 09:30:55 UTC on December 31, 2026 could produce `artifacts/20261231T093055Z-abc123/upgrade-20261231T093055Z.md`. Regenerating the summary keeps the run timestamp in the filename and updates the generation time inside the report.
+
+The summary shows the requested and observed releases, backup verification, per-switch results, and checks performed before and after the change. Only applicable protocols are listed. A changed route or next hop can fail verification even when counts match. The phase links open the underlying JSON results. Configuration contents stay in the private backup and diff files.
+
+If an Ansible task fails after the run directory is initialized, the workflow attempts to report the available evidence and still exits with an error. If final checks are missing, any available recovery results are labeled separately. An unreachable controller, interrupted process or missing connection can prevent automatic reporting. Use `make report RUN=artifacts/<run>` on the saved run directory to regenerate what is available.
+
 Each switch gets its own directory under `artifacts/<UTC timestamp>-<unique suffix>/`. Directories use mode 0700 and snapshot files use mode 0600. Protect this directory as sensitive data. Keep it on encrypted storage and apply your retention policy. A failed data collection can leave an incomplete snapshot.
 
 | File or directory | Purpose |
 | --- | --- |
 | `run.json`, `summary.json`, `report.html` | Intended scope, machine-readable results and local browser summary |
+| `upgrade-<timestamp>.md` or `downgrade-<timestamp>.md` | Timestamped outcome and side-by-side check results |
+| `failure.json` | Failed task name when Ansible handles an upgrade or downgrade error |
 | `<host>/before/`, `<host>/after/` | Original baseline and final comparison |
 | `<host>/ready-<switch>/`, `<host>/recovered-<switch>/` | Checks immediately before and after that switch reloads, including its peer |
 | `running.cfg`, `startup.cfg`, `boot.cfg` | Separate running, startup and raw flash boot configuration backups |

@@ -4,8 +4,15 @@
   gather_facts: false
   strategy: linear
   any_errors_fatal: true
-  roles:
-    - eos
+  tasks:
+    - name: Prepare the complete selection
+      block:
+        - name: Collect backups, validate and stage
+          ansible.builtin.import_role:
+            name: eos
+      rescue:
+        - name: Report the failed preparation
+          ansible.builtin.include_tasks: tasks/failed.yml
 
 - name: Change standalone devices and the first member of each pair
   ansible.builtin.import_playbook: wave.yml
@@ -22,24 +29,22 @@
   gather_facts: false
   any_errors_fatal: true
   tasks:
-    - name: Compare final state including previously compliant peers
-      ansible.builtin.include_role:
-        name: eos
-        tasks_from: snapshot
-      vars:
-        eos_subject: "{{ inventory_hostname }}"
-        eos_phase: after
-        eos_expected_version: "{{ eos_version }}"
-        eos_wait: true
-        eos_rebooted: "{{ eos_change }}"
-      when: eos_operation in ['upgrade', 'downgrade']
+    - name: Collect final results
+      block:
+        - name: Compare final state including previously compliant peers
+          ansible.builtin.include_role:
+            name: eos
+            tasks_from: snapshot
+          vars:
+            eos_subject: "{{ inventory_hostname }}"
+            eos_phase: after
+            eos_expected_version: "{{ eos_version }}"
+            eos_wait: true
+            eos_rebooted: "{{ eos_change }}"
+          when: eos_operation in ['upgrade', 'downgrade']
+      rescue:
+        - name: Report the failed final verification
+          ansible.builtin.include_tasks: tasks/failed.yml
 
-    - name: Render the run summary and private configuration diffs
-      ansible.builtin.command:
-        argv:
-          - "{{ ansible_playbook_python }}"
-          - "{{ playbook_dir }}/../../tools/report.py"
-          - "{{ eos_run.path }}"
-      delegate_to: localhost
-      run_once: true
-      changed_when: false
+    - name: Publish the completed run
+      ansible.builtin.include_tasks: tasks/report.yml

@@ -1,0 +1,16 @@
+---
+- name: Render summaries and private configuration diffs
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../tools/report.py"
+      - "{{ eos_run.path }}"
+  delegate_to: localhost
+  run_once: true
+  register: eos_report
+  changed_when: false
+
+- name: Display the report location
+  ansible.builtin.debug:
+    msg: "{{ eos_report.stdout }}"
+  run_once: true
