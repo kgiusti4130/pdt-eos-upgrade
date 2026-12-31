@@ -9,7 +9,7 @@ Use one Ansible workflow to inspect, back up, stage, upgrade and downgrade stand
 From the repository root, open the VS Code development container or use Docker Compose.
 
 ```sh
-docker compose -f .devcontainer/docker-compose.yml build
+make build
 docker compose -f .devcontainer/docker-compose.yml run --rm eos-upgrade bash
 make help
 make test
@@ -71,6 +71,18 @@ make plan LIMIT=leaf_pair_01
 
 With `VAULT` set, Make prompts for its password each time. Unset it when using other authentication. Rotate any credentials previously committed to this repository if they were ever in use.
 
+## Make shortcuts
+
+Run `make` or `make help` from the repository root or `ansible/` to see the grouped command menu. Use `make build` on the Docker host. Run the playbook shortcuts inside the development container with the inventory and credentials configured above.
+
+```sh
+make facts LIMIT=leaf01
+make snapshot LIMIT=leaf_pair_01
+make check LIMIT=leaf_pair_01
+```
+
+The [facts playbook](ansible/playbooks/eos_facts.yml) reads basic device information without creating backups or requiring both MLAG peers. For verbose Ansible troubleshooting, use `ANSIBLE_VERBOSITY=3 make facts LIMIT=leaf01`. The other shortcuts use the maintenance workflow and require both members of each MLAG pair.
+
 ## Prepare an approved release
 
 1. Obtain the original SWI from Arista and verify its authenticity against a trusted source. Keep the currently running release for recovery. The configuration backups do not contain firmware.
@@ -100,12 +112,14 @@ Staging is optional. An upgrade or downgrade also stages missing images. Review 
 | Target | Behavior |
 | --- | --- |
 | `make help` | List commands. Default when no target is given. |
-| `make plan`, `make precheck` | Read-only snapshots and health checks. Include `VERSION` for release, space and image validation. |
-| `make backup`, `make verify`, `make verify_mlag` | Capture a new read-only baseline and verify current health. No previous run is required. |
+| `make facts` | Display hostname, hardware model, serial number and EOS version. |
+| `make plan`, `make precheck`, `make check` | Read-only snapshots and health checks. Include `VERSION` for release, space and image validation. |
+| `make backup`, `make snapshot` | Capture operational state and verify running, startup and boot configuration backups. |
+| `make verify`, `make verify_mlag` | Capture a new read-only baseline and verify current health. No previous run is required. |
 | `make stage` | Require `LIMIT` and `VERSION`. Transfer and verify only. |
 | `make upgrade`, `make downgrade` | Require `LIMIT` and `VERSION`. Verify direction, prepare all switches, reload one at a time and compare against the same run's baseline. |
 | `make clean-flash` | Require `LIMIT`. Preview protected cleanup. See below. |
-| `make report RUN=artifacts/<run>` | Regenerate a summary from a trusted run directory, including after an interrupted run. |
+| `make report RUN=artifacts/<run>` | Regenerate the run reports and configuration diffs from saved evidence, without contacting switches. |
 
 For a standalone switch use `make upgrade LIMIT=edge01`. For a rollback to an approved older release use `make downgrade LIMIT=leaf_pair_01 VERSION=<approved-release>` with the placeholder replaced. Use `LIMIT=group` or `LIMIT=host1,host2`. Omitting a limit on read-only commands selects the whole EOS inventory.
 
@@ -121,11 +135,21 @@ The old parity-based targets and duplicate upgrade/downgrade playbooks have been
 
 ## Verification and backups
 
+Before staging or reloading, the controller saves the **running, startup and boot configurations** of every selected switch in its own `before/` directory. No separate `make backup` is required. The controller reads back all three files and checks that each is a nonempty regular file with mode 0600 and a SHA-256 digest matching the captured response. If any copy fails verification, the whole selection stops before staging. The same verification runs for standalone backup and staging commands.
+
+An upgrade or downgrade automatically writes a Markdown summary alongside the JSON and HTML reports and prints its path. For example, a run starting at 09:30:55 UTC on December 31, 2026 could produce `artifacts/20261231T093055Z-abc123/upgrade-20261231T093055Z.md`. Regenerating the summary keeps the run timestamp in the filename and updates the generation time inside the report.
+
+The summary shows the requested and observed releases, backup verification, per-switch results, and checks performed before and after the change. Only applicable protocols are listed. A changed route or next hop can fail verification even when counts match. The phase links open the underlying JSON results. Configuration contents stay in the private backup and diff files.
+
+If an Ansible task fails after the run directory is initialized, the workflow attempts to report the available evidence and still exits with an error. If final checks are missing, any available recovery results are labeled separately. An unreachable controller, interrupted process or missing connection can prevent automatic reporting. Use `make report RUN=artifacts/<run>` on the saved run directory to regenerate what is available.
+
 Each switch gets its own directory under `artifacts/<UTC timestamp>-<unique suffix>/`. Directories use mode 0700 and snapshot files use mode 0600. Protect this directory as sensitive data. Keep it on encrypted storage and apply your retention policy. A failed data collection can leave an incomplete snapshot.
 
 | File or directory | Purpose |
 | --- | --- |
 | `run.json`, `summary.json`, `report.html` | Intended scope, machine-readable results and local browser summary |
+| `upgrade-<timestamp>.md` or `downgrade-<timestamp>.md` | Timestamped outcome and side-by-side check results |
+| `failure.json` | Failed task name when Ansible handles an upgrade or downgrade error |
 | `<host>/before/`, `<host>/after/` | Original baseline and final comparison |
 | `<host>/ready-<switch>/`, `<host>/recovered-<switch>/` | Checks immediately before and after that switch reloads, including its peer |
 | `running.cfg`, `startup.cfg`, `boot.cfg` | Separate running, startup and raw flash boot configuration backups |

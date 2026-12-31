@@ -257,61 +257,81 @@ def compare(before, after):
 
 def analyze(stdout, queries, prior, version, rebooted, staged):
     problems = []
-    report = {"ok": False, "problems": problems, "counts": {}, "changes": {}}
+    checks = {}
+    report = {"ok": False, "problems": problems, "counts": {}, "changes": {}, "checks": checks}
+
+    def fail(key, message):
+        checks[key] = False
+        problems.append(message)
+
     try:
         raw = dict(zip(queries, stdout, strict=True))
+        if not prior:
+            # save.yml writes the verbatim command response followed by one LF.
+            report["backup_sha256"] = {
+                name: hashlib.sha256((raw[name] + "\n").encode()).hexdigest()
+                for name in ("running", "startup", "boot")
+            }
         info = raw["version"]
         device = {"version": info["version"], "model": info["modelName"], "serial": info["serialNumber"],
                   "boot_time": info.get("bootupTimestamp")}
+        checks["device"] = True
         if not all(device[k] for k in ("version", "model", "serial")):
-            problems.append("Incomplete switch identity")
+            fail("device", "Incomplete switch identity")
         report["device"] = device
         report["boot"] = boot_file(raw["boot"])
+        checks["boot"] = True
         report["flash"] = flash_listing(raw["directory"])
         report["running_hash"] = config_hash(raw["running"])
+        checks["configuration"] = True
         if report["running_hash"] != config_hash(raw["startup"]):
-            problems.append("Running/startup configuration mismatch. Resolve unsaved changes")
+            fail("configuration", "Running/startup configuration mismatch. Resolve unsaved changes")
         if version and device["version"] != version:
-            problems.append(f"Expected EOS {version}, observed {device['version']}")
-        if staged and not rebooted and not boot_space(raw["directory"], staged):
-            problems.append("Staged SWI or boot space missing")
+            fail("device", f"Expected EOS {version}, observed {device['version']}")
+        if staged and not rebooted:
+            checks["boot_space"] = boot_space(raw["directory"], staged)
+            if not checks["boot_space"]:
+                fail("boot_space", "Staged SWI or boot space missing")
+        previous_errors = len(problems)
         report["mlag"] = check_mlag(raw, problems)
+        checks["mlag"] = len(problems) == previous_errors
         metrics = report["metrics"] = operational_metrics(raw)
         report["counts"] = {k: len(v) for k, v in metrics.items()}
+        checks.update(dict.fromkeys(metrics, True))
         if "environment" in metrics:
             env = metrics["environment"]
             if env["temperature"] != "temperatureOk" or env["cooling"] != "coolingOk":
-                problems.append("Temperature or cooling alarm")
+                fail("environment", "Temperature or cooling alarm")
             if not env["power"] or any(state != "ok" for state in env["power"].values()):
-                problems.append("Missing or unhealthy power supply")
+                fail("environment", "Missing or unhealthy power supply")
         for name, state in metrics["interfaces"].items():
             if state.lower().replace("-", "") == "errdisabled":
-                problems.append(f"{name} is errdisabled")
+                fail("interfaces", f"{name} is errdisabled")
         for key, peer in metrics.get("bgp", {}).items():
             if peer["state"].lower() != "established":
-                problems.append(f"BGP {key} {peer['state']}")
+                fail("bgp", f"BGP {key} {peer['state']}")
         for key, states in metrics.get("ospf", {}).items():
             if any(s.lower() not in ("full", "2way", "two-way", "2-way") for s in states):
-                problems.append(f"OSPF {key} {states}")
+                fail("ospf", f"OSPF {key} {states}")
         if prior:
             if prior["mlag"] != report["mlag"]:
-                problems.append("MLAG identity or active-full count changed")
+                fail("mlag", "MLAG identity or active-full count changed")
             if any(prior["device"][k] != device[k] for k in ("serial", "model")):
-                problems.append("Device identity changed")
+                fail("device", "Device identity changed")
             if rebooted:
                 if device["boot_time"] is not None and device["boot_time"] == prior["device"]["boot_time"]:
-                    problems.append("Boot timestamp unchanged")
+                    fail("device", "Boot timestamp unchanged")
                 if not re.fullmatch(rf"EOS(?:64)?-{re.escape(version)}\.swi", report["boot"]):
-                    problems.append("Boot configuration does not point to the requested release")
+                    fail("boot", "Boot configuration does not point to the requested release")
             elif prior["boot"] != report["boot"]:
-                problems.append("Boot image changed before maintenance")
+                fail("boot", "Boot image changed before maintenance")
             if prior["running_hash"] != report["running_hash"]:
-                problems.append("Running configuration changed. Compare saved running.cfg files")
+                fail("configuration", "Running configuration changed. Compare saved running.cfg files")
             changes = report["changes"] = compare(prior["metrics"], metrics)
             for name, delta in changes.items():
                 for kind, entries in delta.items():
                     if entries:
-                        problems.append(f"{name} {kind} ({len(entries)}): {', '.join(list(entries)[:4])}")
+                        fail(name, f"{name} {kind} ({len(entries)}): {', '.join(list(entries)[:4])}")
         report["ok"] = not problems
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         problems.append(f"Missing or invalid EOS response: {exc}")
